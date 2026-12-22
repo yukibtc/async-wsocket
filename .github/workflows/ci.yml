@@ -31,6 +31,7 @@ jobs:
         args:
           - ""
           - --features socks
+          - --features aws_lc_rs
           - --target wasm32-unknown-unknown
     steps:
       - name: Checkout

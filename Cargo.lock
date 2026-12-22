@@ -34,6 +34,7 @@ dependencies = [
  "futures",
  "futures-util",
  "js-sys",
+ "rustls-native-certs",
  "tokio",
  "tokio-happy-eyeballs",
  "tokio-rustls",
@@ -44,6 +45,7 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "webpki-roots",
 ]
 
 [[package]]

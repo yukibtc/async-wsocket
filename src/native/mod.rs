@@ -11,11 +11,27 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 pub use tokio_tungstenite::tungstenite::http::{HeaderMap, HeaderName, HeaderValue};
 pub use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
 pub use tokio_tungstenite::tungstenite::Message;
+#[cfg(any(
+    feature = "native-tls",
+    feature = "native-tls-vendored",
+    feature = "rustls-tls-native-roots",
+    feature = "rustls-tls-webpki-roots"
+))]
+use tokio_tungstenite::Connector;
 use tokio_tungstenite::MaybeTlsStream;
 pub use tokio_tungstenite::{accept_async, accept_async_with_config, WebSocketStream};
 use url::Url;
 
 mod error;
+#[cfg(all(
+    any(feature = "aws_lc_rs", feature = "ring"),
+    any(
+        feature = "rustls-tls-native-roots",
+        feature = "rustls-tls-webpki-roots"
+    ),
+    not(any(feature = "native-tls", feature = "native-tls-vendored"))
+))]
+mod rustls;
 #[cfg(feature = "socks")]
 mod socks;
 
@@ -94,7 +110,26 @@ async fn client_async(
     headers: HeaderMap,
 ) -> Result<WebSocketStream<MaybeTlsStream<TcpStream>>, Error> {
     let request = request_with_headers(url, headers)?;
-    let (stream, _) = Box::pin(tokio_tungstenite::client_async_tls(request, stream)).await?;
+
+    #[allow(unused_mut)]
+    let mut connector: Option<Connector> = None;
+
+    #[cfg(all(
+        any(feature = "aws_lc_rs", feature = "ring"),
+        any(
+            feature = "rustls-tls-native-roots",
+            feature = "rustls-tls-webpki-roots"
+        ),
+        not(any(feature = "native-tls", feature = "native-tls-vendored"))
+    ))]
+    if url.scheme() == "wss" {
+        connector = Some(Connector::Rustls(self::rustls::client_config()?));
+    }
+
+    let (stream, _) = Box::pin(tokio_tungstenite::client_async_tls_with_config(
+        request, stream, None, connector,
+    ))
+    .await?;
     Ok(stream)
 }
 
@@ -176,6 +211,24 @@ mod tests {
         connect_with_headers(&url, &ConnectionMode::Direct, headers)
             .await
             .unwrap();
+        server.await.unwrap();
+    }
+
+    // With both `ring` and `aws_lc_rs` enabled, rustls can't choose a provider and panics.
+    #[tokio::test]
+    async fn connect_tls_does_not_panic_in_rustls() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            drop(stream);
+        });
+
+        let url = Url::parse(&format!("wss://{address}")).unwrap();
+        let result = connect(&url, &ConnectionMode::Direct).await;
+
+        assert!(matches!(result, Err(Error::Ws(_))));
         server.await.unwrap();
     }
 }
